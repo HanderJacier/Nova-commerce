@@ -21,6 +21,7 @@ class CartController extends Controller
         $data = $request->validate([
             'product_id' => ['required', 'exists:products,id'],
             'quantity' => ['sometimes', 'integer', 'min:1', 'max:99'],
+            'price' => ['sometimes', 'integer', 'number', 'min:0'],
         ]);
         $quantity = $data['quantity'] ?? 1;
         $product = Product::where('id', $data['product_id'])->where('is_active', true)->firstOrFail();

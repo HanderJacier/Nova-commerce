@@ -50,6 +50,17 @@ class CommerceFlowTest extends TestCase
         $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 3]);
         $this->assertDatabaseCount('orders', 1);
         $this->assertDatabaseCount('cart_items', 0);
+        $orderId = $user->orders()->firstOrFail()->id;
+        $this->assertDatabaseHas('inventory_movements', [
+            'product_id' => $product->id,
+            'order_id' => $orderId,
+            'stock_before' => 5,
+            'stock_after' => 3,
+            'reason' => 'order_placed',
+        ]);
+        $this->getJson("/api/orders/{$orderId}")
+            ->assertOk()
+            ->assertJsonPath('data.status_events.0.status', 'pending');
         Mail::assertSent(OrderPlacedMail::class, function (OrderPlacedMail $mail) use ($user) {
             $this->assertStringContainsString('Nova Headphones', $mail->render());
 
@@ -73,6 +84,8 @@ class CommerceFlowTest extends TestCase
             ->assertUnprocessable();
 
         $this->assertDatabaseCount('orders', 0);
+        $this->assertDatabaseCount('inventory_movements', 0);
+        $this->assertDatabaseCount('order_status_events', 0);
         $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 1]);
         $this->assertDatabaseCount('cart_items', 1);
     }
@@ -142,6 +155,13 @@ class CommerceFlowTest extends TestCase
 
         $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 5]);
         $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'cancelled']);
+        $this->assertDatabaseHas('inventory_movements', [
+            'product_id' => $product->id,
+            'order_id' => $order->id,
+            'stock_before' => 3,
+            'stock_after' => 5,
+            'reason' => 'order_cancelled',
+        ]);
     }
 
     public function test_customer_cannot_cancel_another_users_order(): void
@@ -329,6 +349,12 @@ class CommerceFlowTest extends TestCase
                 ->assertJsonPath('data.status', $status);
         }
 
+        $this->getJson("/api/admin/orders/{$order->id}")
+            ->assertOk()
+            ->assertJsonCount(4, 'data.status_events')
+            ->assertJsonPath('data.status_events.0.status', 'confirmed')
+            ->assertJsonPath('data.status_events.3.status', 'delivered');
+
         $this->getJson('/api/admin/orders')
             ->assertOk()
             ->assertJsonPath('summary.pending_orders', 0)
@@ -367,6 +393,8 @@ class CommerceFlowTest extends TestCase
             ->assertJsonPath('data.status', 'cancelled');
 
         $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 5]);
+        $this->assertDatabaseCount('inventory_movements', 1);
+        $this->assertDatabaseCount('order_status_events', 1);
     }
 
     public function test_customer_cannot_manage_admin_order_workflow(): void
@@ -429,6 +457,51 @@ class CommerceFlowTest extends TestCase
     {
         $this->getJson('/api/products?search[]=invalid')
             ->assertUnprocessable();
+    }
+
+    public function test_inventory_adjustment_is_admin_only_and_records_the_stock_change(): void
+    {
+        $customer = User::factory()->create();
+        $admin = User::factory()->create(['is_admin' => true]);
+        $product = $this->createProduct(stock: 2);
+        $endpoint = "/api/admin/products/{$product->id}/inventory";
+
+        $this->actingAs($customer, 'sanctum')->getJson($endpoint)->assertForbidden();
+        $this->postJson($endpoint, ['delta' => 5, 'note' => 'Incoming stock'])->assertForbidden();
+
+        $this->actingAs($admin, 'sanctum')->postJson($endpoint, ['delta' => 5, 'note' => 'Incoming stock'])
+            ->assertOk()
+            ->assertJsonPath('data.stock', 7);
+        $this->postJson($endpoint, ['delta' => -8, 'note' => 'Invalid correction'])->assertUnprocessable();
+        $this->postJson($endpoint, ['delta' => 0, 'note' => 'No change'])->assertUnprocessable();
+
+        $this->getJson($endpoint)->assertOk()
+            ->assertJsonPath('product.stock', 7)
+            ->assertJsonPath('data.data.0.stock_before', 2)
+            ->assertJsonPath('data.data.0.stock_after', 7)
+            ->assertJsonPath('data.data.0.note', 'Incoming stock')
+            ->assertJsonPath('data.data.0.actor.name', $admin->name);
+        $this->assertDatabaseCount('inventory_movements', 1);
+    }
+
+    public function test_order_details_are_only_visible_to_the_owner_or_an_admin(): void
+    {
+        $owner = User::factory()->create();
+        $other = User::factory()->create();
+        $admin = User::factory()->create(['is_admin' => true]);
+        $order = $owner->orders()->create([
+            'status' => 'pending',
+            'subtotal' => 100,
+            'total' => 100,
+            'customer_name' => 'Owner',
+            'phone' => '0900000000',
+            'shipping_address' => '123 Example Street',
+        ]);
+
+        $this->actingAs($other, 'sanctum')->getJson("/api/orders/{$order->id}")->assertNotFound();
+        $this->getJson("/api/admin/orders/{$order->id}")->assertForbidden();
+        $this->actingAs($owner, 'sanctum')->getJson("/api/orders/{$order->id}")->assertOk();
+        $this->actingAs($admin, 'sanctum')->getJson("/api/admin/orders/{$order->id}")->assertOk();
     }
 
     public function test_storefront_catalog_filters_and_sorts_before_paginating(): void

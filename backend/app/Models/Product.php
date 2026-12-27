@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * @property int $id
@@ -41,5 +42,30 @@ class Product extends Model
     public function category(): BelongsTo
     {
         return $this->belongsTo(Category::class);
+    }
+
+    public function inventoryMovements(): HasMany
+    {
+        return $this->hasMany(InventoryMovement::class);
+    }
+
+    // Call within a transaction while holding the product row lock.
+    public function setInventory(int $quantity, string $reason, ?int $actorId, ?int $orderId = null, ?string $note = null): void
+    {
+        abort_if($quantity < 0 || $quantity > 4294967295, 422, 'Số lượng sau điều chỉnh vượt giới hạn tồn kho.');
+        $before = $this->stock;
+        if ($before === $quantity) {
+            return;
+        }
+
+        $this->update(['stock' => $quantity]);
+        $this->inventoryMovements()->create([
+            'stock_before' => $before,
+            'stock_after' => $quantity,
+            'reason' => $reason,
+            'actor_id' => $actorId,
+            'order_id' => $orderId,
+            'note' => $note,
+        ]);
     }
 }

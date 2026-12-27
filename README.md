@@ -7,24 +7,29 @@ Nova Commerce is a full-stack commerce demo built with **Next.js 16**, **React 1
 - Product catalog with category/search/price/stock filters, API-backed sorting and pagination, persistent favorites, and product detail view
 - Authenticated cart with inventory-aware quantity controls
 - Checkout with transactional stock checks and order snapshots
+- Admin-managed fixed and percentage promotion codes with minimum cart value, activation dates, and redemption limits
 - Order confirmation email after checkout (configure SMTP to deliver outside local development)
-- Customer order history and cancellation of pending orders with stock restoration
+- Customer order history, shareable order URLs that require sign-in, and a timestamped status timeline
+- Cancellation of pending orders with stock restoration
 - Admin product CRUD, active/inactive visibility, low-stock summary, search, and pagination
+- Admin inventory adjustments and a per-product audit trail with starting quantity, ending quantity, actor, and linked order
 - Admin order queue with customer/order search, status filters, revenue summary, and validated fulfillment transitions
+- Admin sales reports with a Vietnam-local date filter, daily revenue, order status counts, best sellers, and CSV export
 - Server-enforced admin authorization and customer-owned order access
 - Backend feature tests for checkout, inventory, order ownership, cancellation, and admin permissions
 
 ## First-time setup (Windows PowerShell)
 
-Run these setup commands once:
+From the repository root, use PHP 8.2 or newer with `pdo_sqlite`, Composer, and Node.js 24. Run these setup commands for a fresh checkout.
 
 ```powershell
-cd D:\Project\nova-commerce\backend
+Push-Location backend
 composer install
 if (!(Test-Path .env)) { Copy-Item .env.example .env }
 if (!(Test-Path database\database.sqlite)) { New-Item -ItemType File database\database.sqlite }
 php artisan key:generate
 php artisan migrate --seed
+Pop-Location
 ```
 
 The example environment uses SQLite. To use MySQL instead, set `DB_CONNECTION=mysql` and configure `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, and `DB_PASSWORD` in `backend\.env` before running migrations. Keep an existing `.env` and `APP_KEY`; do not regenerate the key on an already configured project.
@@ -32,7 +37,7 @@ The example environment uses SQLite. To use MySQL instead, set `DB_CONNECTION=my
 Install frontend packages:
 
 ```powershell
-npm --prefix D:\Project\nova-commerce\frontend install
+npm --prefix frontend ci
 ```
 
 ## Run both servers with one command
@@ -40,7 +45,6 @@ npm --prefix D:\Project\nova-commerce\frontend install
 From the project root in PowerShell:
 
 ```powershell
-cd D:\Project\nova-commerce
 .\run.bat
 ```
 
@@ -70,6 +74,27 @@ php artisan test
 ```
 
 The configured test suite uses in-memory SQLite, so the PHP CLI must have `pdo_sqlite` enabled.
+
+GitHub Actions runs the backend tests and the frontend lint and production build on pushes and pull requests.
+
+## Demo the order lifecycle
+
+1. Open the storefront, browse `/products`, and buy a product from its detail page. Checkout opens the tracking page for the new order.
+2. Sign in as an admin in another browser profile. Under **Quản trị → Đơn hàng**, move the order to **Đã xác nhận**. Open the order number to inspect its recorded history.
+3. Refresh the customer's tracking page to see the new event. Under **Quản trị → Sản phẩm → Tồn kho**, check the movement recorded at checkout and adjust the inventory with a reason.
+4. Place another order and cancel it while it is pending. Its detail page records the cancellation and the inventory history shows the restored stock.
+
+Existing installations should run `php artisan migrate` in `backend`. The new tables record events from the upgrade onward. Seeding adds missing sample products without resetting stock on existing products.
+
+## Demo a promotion
+
+In **Quản trị → Ưu đãi**, create a code such as `NOVA10` for 10% off, with a minimum cart value of 500.000₫ and a limit of two orders. Apply it in the shipping step of checkout to preview the total. The API checks eligibility again when the order is placed. A quote leaves the redemption count unchanged, and the final order and confirmation email preserve the applied code and discount.
+
+Free shipping uses the subtotal before discounts. A successful checkout consumes one redemption, including when the order is later cancelled. Existing orders keep their discount when an admin edits or disables the code.
+
+## Read the sales report
+
+Open **Quản trị → Báo cáo** for the latest 14 days by default. Choose a date range of up to 90 days or download its daily totals as CSV. Dates use Vietnam time and group by the day the order was placed. Revenue includes only orders whose current status is delivered and reflects discounts and shipping. Best sellers are ranked by units delivered, with item subtotals before order-level discounts.
 
 ## Project layout
 

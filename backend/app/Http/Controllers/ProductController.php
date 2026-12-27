@@ -6,6 +6,7 @@ use App\Models\Category;
 use App\Models\Product;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class ProductController extends Controller
@@ -103,7 +104,13 @@ class ProductController extends Controller
         $data = $this->validatedProductData($request);
         $data['slug'] = $this->productSlug($data['name']);
 
-        $product = Product::create($data);
+        $product = DB::transaction(function () use ($data, $request) {
+            $stock = (int) $data['stock'];
+            $product = Product::create(array_replace($data, ['stock' => 0]));
+            $product->setInventory($stock, 'opening', $request->user()->id);
+
+            return $product;
+        });
 
         return response()->json(['data' => $product->load('category')], 201);
     }
@@ -111,32 +118,76 @@ class ProductController extends Controller
     public function update(Request $request, Product $product): JsonResponse
     {
         $this->authorizeAdmin($request);
-        $data = $this->validatedProductData($request);
-        if ($product->name !== $data['name']) {
-            $data['slug'] = $this->productSlug($data['name']);
-        }
+        $data = $this->validatedProductData($request, updating: true);
+        $product = DB::transaction(function () use ($data, $product, $request) {
+            $locked = Product::whereKey($product->id)->lockForUpdate()->firstOrFail();
+            $stock = $data['stock'] ?? null;
+            unset($data['stock']);
+            $locked->update($data);
 
-        $product->update($data);
+            if ($stock !== null) {
+                $locked->setInventory((int) $stock, 'adjustment', $request->user()->id);
+            }
 
-        return response()->json(['data' => $product->fresh()->load('category')]);
+            return $locked;
+        });
+
+        return response()->json(['data' => $product->load('category')]);
+    }
+
+    public function inventory(Request $request, Product $product): JsonResponse
+    {
+        $this->authorizeAdmin($request);
+
+        return response()->json([
+            'product' => $product->only(['id', 'name', 'stock']),
+            'data' => $product->inventoryMovements()->with('actor:id,name')->latest('id')->paginate(20),
+        ]);
+    }
+
+    public function adjustInventory(Request $request, Product $product): JsonResponse
+    {
+        $this->authorizeAdmin($request);
+        $data = $request->validate([
+            'delta' => ['required', 'integer', 'between:-4294967295,4294967295', 'not_in:0'],
+            'note' => ['required', 'string', 'max:255'],
+        ]);
+        $updated = DB::transaction(function () use ($product, $request, $data) {
+            $locked = Product::whereKey($product->id)->lockForUpdate()->firstOrFail();
+            $stock = $locked->stock + (int) $data['delta'];
+            $locked->setInventory($stock, 'adjustment', $request->user()->id, note: $data['note']);
+
+            return $locked;
+        });
+
+        return response()->json(['data' => $updated->only(['id', 'name', 'stock'])]);
     }
 
     public function destroy(Request $request, Product $product): JsonResponse
     {
         $this->authorizeAdmin($request);
-        $product->delete();
+        DB::transaction(function () use ($product) {
+            $locked = Product::whereKey($product->id)->lockForUpdate()->firstOrFail();
+            $hasCancellableOrders = DB::table('order_items')
+                ->join('orders', 'orders.id', '=', 'order_items.order_id')
+                ->where('order_items.product_id', $locked->id)
+                ->whereIn('orders.status', ['pending', 'confirmed'])
+                ->exists();
+            abort_if($hasCancellableOrders, 409, 'Sản phẩm có đơn hàng đang chờ xử lý. Hãy ẩn sản phẩm nếu cần.');
+            $locked->delete();
+        });
 
         return response()->json(['message' => 'Đã xóa sản phẩm.']);
     }
 
-    private function validatedProductData(Request $request): array
+    private function validatedProductData(Request $request, bool $updating = false): array
     {
         return $request->validate([
             'category_id' => ['nullable', 'exists:categories,id'],
             'name' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:5000'],
             'price' => ['required', 'numeric', 'min:0', 'max:9999999999.99'],
-            'stock' => ['required', 'integer', 'min:0', 'max:4294967295'],
+            'stock' => [$updating ? 'sometimes' : 'required', 'integer', 'min:0', 'max:4294967295'],
             'image_url' => ['nullable', 'url', 'max:255'],
             'is_active' => ['sometimes', 'boolean'],
         ]);

@@ -17,6 +17,8 @@ class Order extends Model
         'status',
         'subtotal',
         'shipping_fee',
+        'discount_total',
+        'promotion_code',
         'total',
         'customer_name',
         'phone',
@@ -32,5 +34,10 @@ class Order extends Model
     public function items(): HasMany
     {
         return $this->hasMany(OrderItem::class);
+    }
+
+    public function statusEvents(): HasMany
+    {
+        return $this->hasMany(OrderStatusEvent::class)->orderBy('id');
     }
 }

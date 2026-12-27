@@ -320,7 +320,7 @@ export default function AdminPage() {
       category_id: productForm.category_id ? Number(productForm.category_id) : null,
       description: productForm.description.trim() || null,
       price: Number(productForm.price),
-      stock: Number(productForm.stock),
+      ...(!editingProduct && { stock: Number(productForm.stock) }),
       image_url: productForm.image_url.trim() || null,
       is_active: productForm.is_active,
     };
@@ -456,6 +456,8 @@ export default function AdminPage() {
             Đơn hàng
             {(orderSummary?.pending_orders ?? 0) > 0 && <span>{orderSummary?.pending_orders}</span>}
           </button>
+          <Link href="/admin/promotions">Ưu đãi</Link>
+          <Link href="/admin/reports">Báo cáo</Link>
         </nav>
 
         <section className="admin-title-row">
@@ -536,6 +538,7 @@ export default function AdminPage() {
                       </span>
                     </td>
                     <td className="admin-row-actions">
+                      <Link className="catalog-back" href={`/admin/inventory/${product.id}`}>Tồn kho</Link>
                       <button onClick={() => startEdit(product)}>Sửa</button>
                       <button
                         className="admin-delete-button"
@@ -597,7 +600,7 @@ export default function AdminPage() {
                       <tr key={order.id}>
                         <td>
                           <div className="admin-order-customer">
-                            <strong>#{order.id} · {order.customer_name}</strong>
+                            <strong><Link className="catalog-back" href={`/admin/orders/${order.id}`}>#{order.id} · {order.customer_name}</Link></strong>
                             <span>{order.user?.email ?? "Tài khoản không còn tồn tại"}</span>
                             <span>{order.phone}</span>
                             <small>{order.shipping_address}</small>
@@ -684,7 +687,9 @@ export default function AdminPage() {
                 </label>
                 <label className="admin-form-field">
                   Tồn kho
-                  <input required type="number" min="0" step="1" value={productForm.stock} onChange={(event) => setProductForm((current) => ({ ...current, stock: event.target.value }))} />
+                  {editingProduct
+                    ? <Link className="catalog-back" href={`/admin/inventory/${editingProduct.id}`}>Điều chỉnh tồn kho →</Link>
+                    : <input required type="number" min="0" step="1" value={productForm.stock} onChange={(event) => setProductForm((current) => ({ ...current, stock: event.target.value }))} />}
                 </label>
                 <label className="admin-form-field admin-form-wide">
                   URL hình ảnh

@@ -11,7 +11,11 @@ Nova Commerce đã nhận đơn hàng **#{{ $order->id }}** và sẽ sớm xác 
 @endforeach
 </x-mail::table>
 
-**Tổng thanh toán:** {{ number_format((float) $order->total, 0, ',', '.') }} ₫
+@if ($order->promotion_code)
+**Ưu đãi {{ $order->promotion_code }}:** −{{ number_format((float) $order->discount_total, 2, ',', '.') }} ₫
+@endif
+
+**Tổng thanh toán:** {{ number_format((float) $order->total, 2, ',', '.') }} ₫
 
 **Người nhận:** {{ $order->customer_name }}  
 **Số điện thoại:** {{ $order->phone }}  

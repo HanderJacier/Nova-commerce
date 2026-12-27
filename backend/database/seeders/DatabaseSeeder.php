@@ -6,6 +6,7 @@ use App\Models\Category;
 use App\Models\Product;
 use App\Models\User;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 
@@ -57,18 +58,24 @@ class DatabaseSeeder extends Seeder
             );
 
             foreach ($products as $product) {
-                Product::updateOrCreate(
-                    ['slug' => Str::slug($product['name'])],
-                    [
-                        'category_id' => $category->id,
-                        'name' => $product['name'],
-                        'description' => $product['description'],
-                        'price' => $product['price'],
-                        'stock' => $product['stock'],
-                        'image_url' => $product['image_url'],
-                        'is_active' => true,
-                    ],
-                );
+                DB::transaction(function () use ($category, $product) {
+                    $createdProduct = Product::firstOrCreate(
+                        ['slug' => Str::slug($product['name'])],
+                        [
+                            'category_id' => $category->id,
+                            'name' => $product['name'],
+                            'description' => $product['description'],
+                            'price' => $product['price'],
+                            'stock' => 0,
+                            'image_url' => $product['image_url'],
+                            'is_active' => true,
+                        ],
+                    );
+
+                    if ($createdProduct->wasRecentlyCreated) {
+                        $createdProduct->setInventory($product['stock'], 'opening', null);
+                    }
+                });
             }
         }
 
